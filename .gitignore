@@ -1,0 +1,18 @@
+# Keil
+MDK-ARM/Objects/
+MDK-ARM/Listings/
+MDK-ARM/DebugConfig/
+MDK-ARM/*.uvguix.*
+MDK-ARM/*.uvoptx
+MDK-ARM/*.scvd
+MDK-ARM/*.dbgconf
+
+# CubeIDE
+Debug/
+Release/
+.settings/
+
+# 通用
+*.log
+*.tmp
+*.bak
