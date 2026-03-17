@@ -58,6 +58,11 @@
 #define LED_USB_READY       GPIO_PIN_13   /* PC13 作为USB就绪指示 (板载LED通常在这里) */
 #define LED_PORT            GPIOC
 
+/* 按键测试配置 - 使用PA0作为测试按键 (常见开发板配置) */
+#define BUTTON_TEST_PIN     GPIO_PIN_0
+#define BUTTON_PORT         GPIOA
+#define BUTTON_DEBOUNCE_MS  20            /* 按键消抖时间 */
+
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -93,6 +98,13 @@ volatile uint8_t usb_ready = 0;
 /* 统计信息 */
 volatile uint32_t midi_notes_sent = 0;
 volatile uint32_t uart_bytes_received = 0;
+
+/* 按键测试相关 */
+volatile uint8_t button_test_mode = 1;      /* 1=启用按键测试模式, 0=仅串口模式 */
+volatile uint8_t button_last_state = 1;     /* 按键上一次状态 (1=松开) */
+volatile uint32_t button_last_tick = 0;     /* 上次按键时间戳 */
+volatile uint8_t button_test_note = 60;     /* 测试音符 C4 */
+volatile uint8_t button_pressed_sent = 0;   /* 防止重复发送标记 */
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -105,6 +117,8 @@ void UART_StartReceive(void);
 void ProcessReceivedByte(uint8_t byte);
 void LED_Init(void);
 void LED_SetStatus(uint8_t status);
+void Button_TestInit(void);
+void Button_TestProcess(void);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -320,6 +334,68 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
     }
 }
 
+/**
+ * @brief 初始化测试按键 (PA0)
+ */
+void Button_TestInit(void)
+{
+    GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+
+    /* 配置PA0为输入，上拉模式 */
+    GPIO_InitStruct.Pin = BUTTON_TEST_PIN;
+    GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
+    HAL_GPIO_Init(BUTTON_PORT, &GPIO_InitStruct);
+}
+
+/**
+ * @brief 按键测试处理函数
+ * 检测按键按下/松开，发送对应的MIDI Note On/Off消息
+ */
+void Button_TestProcess(void)
+{
+    if (!button_test_mode) return;
+
+    uint32_t current_tick = HAL_GetTick();
+
+    /* 消抖检查 */
+    if (current_tick - button_last_tick < BUTTON_DEBOUNCE_MS) {
+        return;
+    }
+
+    /* 读取按键状态 (上拉输入，按下为低电平) */
+    uint8_t button_state = HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_TEST_PIN);
+
+    /* 检测下降沿 (按下) */
+    if (button_last_state == 1 && button_state == 0) {
+        button_last_tick = current_tick;
+        button_last_state = 0;
+
+        /* 发送 Note On */
+        MIDI_SendNoteOn(0, button_test_note, 100);
+        button_pressed_sent = 1;
+
+        /* LED闪烁表示发送成功 */
+        LED_SetStatus(0);  /* 熄灭 */
+    }
+    /* 检测上升沿 (松开) */
+    else if (button_last_state == 0 && button_state == 1) {
+        button_last_tick = current_tick;
+        button_last_state = 1;
+
+        /* 发送 Note Off */
+        MIDI_SendNoteOff(0, button_test_note);
+        button_pressed_sent = 0;
+
+        /* LED恢复 */
+        if (usb_ready) {
+            LED_SetStatus(1);  /* 点亮 */
+        }
+    }
+}
+
 /* USER CODE END 0 */
 
 /**
@@ -356,6 +432,7 @@ int main(void)
 
     /* USER CODE BEGIN 2 */
     LED_Init();
+    Button_TestInit();  /* 初始化按键测试 */
 
     /* 等待 USB 连接建立 */
     HAL_Delay(2000);
@@ -422,6 +499,9 @@ int main(void)
 
         /* 主循环主要工作在中断中完成，这里可以添加其他任务 */
         /* 比如处理其他传感器输入、显示更新等 */
+
+        /* 按键测试处理 (按下按键发送MIDI音符) */
+        Button_TestProcess();
 
         /* 可选：添加看门狗喂狗代码 */
         /* HAL_IWDG_Refresh(&hiwdg); */
